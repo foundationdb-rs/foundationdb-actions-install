@@ -1,0 +1,31 @@
+name: Smoke test of the released action
+
+# Run by hand after a release: it uses the action through its public reference
+# instead of `./`, to prove that the moving major tag resolves and works.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: "@v3 on ${{ matrix.os }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install FoundationDB with @v3
+        id: fdb
+        uses: foundationdb-rs/foundationdb-actions-install@v3
+      - name: Write then read
+        env:
+          OUTPUT_VERSION: ${{ steps.fdb.outputs.version }}
+          CLUSTER_FILE: ${{ steps.fdb.outputs.cluster-file }}
+        run: |
+          test -n "$OUTPUT_VERSION"
+          fdbcli --version | grep -F "$OUTPUT_VERSION"
+          fdbcli -C "$CLUSTER_FILE" --exec "writemode on; set hello world; get hello" --timeout 30 | tee out.txt
+          grep -F "\`hello' is \`world'" out.txt

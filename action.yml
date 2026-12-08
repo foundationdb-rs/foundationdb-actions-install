@@ -7,7 +7,7 @@ inputs:
   version:
     description: FoundationDB version to install (MAJOR.MINOR.PATCH)
     required: false
-    default: "7.1.37"
+    default: "7.4.11"
   server:
     description: >-
       Install fdbserver and start a local cluster. "false" only installs the client
