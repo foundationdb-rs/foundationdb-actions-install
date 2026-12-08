@@ -12,13 +12,38 @@ inputs:
     description: Base URL of the release downloads, /<version>/<package> is appended to it
     required: false
     default: https://github.com/apple/foundationdb/releases/download
+  configure:
+    description: >-
+      Extra arguments passed to `fdbcli --exec "configure ..."` once the database is available,
+      e.g. "tenant_mode=optional_experimental" or "ssd"
+    required: false
+    default: ""
+  wait-timeout:
+    description: Seconds to wait for the database to be available, "0" disables the wait
+    required: false
+    default: "60"
+outputs:
+  version:
+    description: FoundationDB version that was installed
+    value: ${{ steps.install.outputs.version }}
+  cluster-file:
+    description: Path of the cluster file of the local cluster
+    value: ${{ steps.install.outputs.cluster-file }}
 runs:
   using: composite
   steps:
     - name: Install FoundationDB
+      id: install
       shell: bash
       env:
         # Inputs reach the script through the environment, never interpolated into it.
         FDB_VERSION: ${{ inputs.version }}
         FDB_BASE_URL: ${{ inputs.base-url }}
       run: bash "$GITHUB_ACTION_PATH/install.sh"
+    - name: Wait for the database and configure it
+      shell: bash
+      env:
+        FDB_CONFIGURE: ${{ inputs.configure }}
+        FDB_WAIT_TIMEOUT: ${{ inputs.wait-timeout }}
+        FDB_CLUSTER_FILE: ${{ steps.install.outputs.cluster-file }}
+      run: bash "$GITHUB_ACTION_PATH/configure.sh"
