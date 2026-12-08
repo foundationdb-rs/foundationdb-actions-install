@@ -8,6 +8,10 @@ inputs:
     description: FoundationDB version to install (MAJOR.MINOR.PATCH)
     required: false
     default: "7.1.37"
+  base-url:
+    description: Base URL of the release downloads, /<version>/<package> is appended to it
+    required: false
+    default: https://github.com/apple/foundationdb/releases/download
 runs:
   using: composite
   steps:
@@ -16,4 +20,5 @@ runs:
       env:
         # Inputs reach the script through the environment, never interpolated into it.
         FDB_VERSION: ${{ inputs.version }}
+        FDB_BASE_URL: ${{ inputs.base-url }}
       run: bash "$GITHUB_ACTION_PATH/install.sh"
