@@ -2,7 +2,7 @@
 # Install FoundationDB from the official release packages.
 #
 # Driven by environment variables (set by action.yml):
-#   FDB_VERSION           FoundationDB version, e.g. 7.3.69
+#   FDB_VERSION           FoundationDB version, e.g. 7.3.81
 #   FDB_BASE_URL          where the release packages are downloaded from,
 #                         /<version>/<package> is appended to it (optional)
 #   FDB_INSTALL_SERVER    "false" installs only the client (library, headers,
@@ -27,7 +27,7 @@ die() {
 
 # The version ends up in URLs and file names: accept nothing but MAJOR.MINOR.PATCH.
 [[ "$FDB_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-  die "Invalid FoundationDB version '$FDB_VERSION': expected MAJOR.MINOR.PATCH, e.g. 7.3.69"
+  die "Invalid FoundationDB version '$FDB_VERSION': expected MAJOR.MINOR.PATCH, e.g. 7.3.81"
 
 case "$FDB_INSTALL_SERVER" in
   true | false) ;;

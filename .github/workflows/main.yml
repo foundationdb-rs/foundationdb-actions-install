@@ -27,6 +27,26 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src:ro" bash:3.2 bash -n /src/install.sh
           docker run --rm -v "$PWD:/src:ro" bash:3.2 bash -n /src/configure.sh
+      # The README cannot drift from action.yml: every input and output has a
+      # row in its tables.
+      - name: Every input and output is documented in the README
+        run: |
+          names="$(awk '
+            /^(inputs|outputs):/ {section = 1; next}
+            /^[^ ]/ {section = 0}
+            section && /^  [a-z][a-z-]*:/ {sub(/:.*/, "", $1); print $1}
+          ' action.yml)"
+          test -n "$names"
+          status=0
+          for name in $names; do
+            if grep -q "^| \`$name\` |" README.md; then
+              echo "documented: $name"
+            else
+              echo "::error file=README.md::\`$name\` is declared in action.yml but has no row in the README tables"
+              status=1
+            fi
+          done
+          exit "$status"
 
   invalid-version:
     name: Invalid version is rejected
@@ -37,7 +57,7 @@ jobs:
         uses: ./
         continue-on-error: true
         with:
-          version: "7.3.69; echo pwned"
+          version: "7.3.81; echo pwned"
       - name: The install step failed
         env:
           OUTCOME: ${{ steps.fdb.outcome }}
@@ -59,6 +79,8 @@ jobs:
           echo "Default version: $default"
           [[ "$default" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$OUTPUT_VERSION" = "$default"
+          # The README documents the same default.
+          grep -F "| \`version\` | \`$default\` |" README.md
           fdbcli --version | grep -F "$default"
           fdbcli --exec "writemode on; set hello world; get hello" --timeout 30 | tee out.txt
           grep -F "\`hello' is \`world'" out.txt
@@ -70,9 +92,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: Serve packages with a wrong checksum
         run: |
-          dir="$RUNNER_TEMP/mirror/7.3.69"
+          dir="$RUNNER_TEMP/mirror/7.3.81"
           mkdir -p "$dir"
-          for name in foundationdb-clients_7.3.69-1_amd64.deb foundationdb-server_7.3.69-1_amd64.deb; do
+          for name in foundationdb-clients_7.3.81-1_amd64.deb foundationdb-server_7.3.81-1_amd64.deb; do
             echo "not a package" > "$dir/$name"
             echo "0000000000000000000000000000000000000000000000000000000000000000  $name" > "$dir/$name.sha256"
           done
@@ -81,7 +103,7 @@ jobs:
           curl --fail --silent --retry 10 --retry-delay 1 --retry-connrefused --output /dev/null http://127.0.0.1:8765/
       - name: install.sh fails with "Checksum mismatch"
         env:
-          FDB_VERSION: "7.3.69"
+          FDB_VERSION: "7.3.81"
           FDB_BASE_URL: http://127.0.0.1:8765
         run: |
           if bash install.sh > out.log 2>&1; then
@@ -143,7 +165,7 @@ jobs:
       - name: Install FoundationDB
         uses: ./
         with:
-          version: "7.4.6"
+          version: "7.4.11"
           configure: tenant_mode=optional_experimental
       # No sleep and no retry: the action returns once the database is
       # available again after the configuration change.
@@ -178,7 +200,7 @@ jobs:
       - name: Install FoundationDB
         uses: ./
         with:
-          version: "7.4.6"
+          version: "7.4.11"
       - name: Stop the service
         run: sudo service foundationdb stop
       - name: The wait fails and prints the detailed status
@@ -224,7 +246,7 @@ jobs:
       - name: Install FoundationDB
         uses: ./
         with:
-          version: "7.4.6"
+          version: "7.4.11"
           server: "false"
       - name: Client is installed, server is not
         run: |
@@ -251,13 +273,13 @@ jobs:
         id: fdb
         uses: ./
         with:
-          version: "7.4.6"
+          version: "7.4.11"
           server: "false"
           configure: tenant_mode=optional_experimental
       - name: "Linux: client is installed, server is not"
         if: runner.os == 'Linux'
         run: |
-          fdbcli --version | grep -F "7.4.6"
+          fdbcli --version | grep -F "7.4.11"
           ls -l /usr/lib/libfdb_c.so /usr/include/foundationdb/fdb_c.h
           if command -v fdbserver || [ -e /usr/sbin/fdbserver ]; then
             echo "::error::fdbserver should not be installed"
@@ -277,7 +299,7 @@ jobs:
       - name: "macOS: install.sh warns that the input is ignored"
         if: runner.os == 'macOS'
         env:
-          FDB_VERSION: "7.4.6"
+          FDB_VERSION: "7.4.11"
           FDB_INSTALL_SERVER: "false"
         run: |
           bash install.sh 2>&1 | tee out.log
@@ -291,7 +313,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: install.sh fails with "Invalid server"
         env:
-          FDB_VERSION: "7.4.6"
+          FDB_VERSION: "7.4.11"
           FDB_INSTALL_SERVER: "no"
         run: |
           if bash install.sh > out.log 2>&1; then
@@ -310,13 +332,13 @@ jobs:
       matrix:
         # The maintained releases, wherever every one of them ships a package.
         os: [ubuntu-24.04, ubuntu-22.04, macos-15, macos-15-intel]
-        fdb_version: ['7.1.61', '7.3.69', '7.4.6']
+        fdb_version: ['7.1.67', '7.3.81', '7.4.11']
         include:
           # Linux arm64 packages exist from 7.3 onwards.
           - os: ubuntu-24.04-arm
-            fdb_version: '7.3.69'
+            fdb_version: '7.3.81'
           - os: ubuntu-24.04-arm
-            fdb_version: '7.4.6'
+            fdb_version: '7.4.11'
 
           # Older releases: Linux amd64 packages exist for every one of them.
           - os: ubuntu-24.04
