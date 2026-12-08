@@ -36,6 +36,55 @@ jobs:
           OUTCOME: ${{ steps.fdb.outcome }}
         run: test "$OUTCOME" = "failure"
 
+  checksum-mismatch:
+    name: Corrupted download is rejected
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Serve packages with a wrong checksum
+        run: |
+          dir="$RUNNER_TEMP/mirror/7.3.69"
+          mkdir -p "$dir"
+          for name in foundationdb-clients_7.3.69-1_amd64.deb foundationdb-server_7.3.69-1_amd64.deb; do
+            echo "not a package" > "$dir/$name"
+            echo "0000000000000000000000000000000000000000000000000000000000000000  $name" > "$dir/$name.sha256"
+          done
+          cd "$RUNNER_TEMP/mirror"
+          nohup python3 -m http.server 8765 --bind 127.0.0.1 > "$RUNNER_TEMP/mirror.log" 2>&1 &
+          curl --fail --silent --retry 10 --retry-delay 1 --retry-connrefused --output /dev/null http://127.0.0.1:8765/
+      - name: install.sh fails with "Checksum mismatch"
+        env:
+          FDB_VERSION: "7.3.69"
+          FDB_BASE_URL: http://127.0.0.1:8765
+        run: |
+          if bash install.sh > out.log 2>&1; then
+            cat out.log
+            echo "::error::install.sh succeeded on a corrupted download"
+            exit 1
+          fi
+          cat out.log
+          grep -q "Checksum mismatch" out.log
+
+  missing-package:
+    name: Missing version fails fast
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: install.sh fails with "not found", without retrying
+        env:
+          FDB_VERSION: "7.3.9999"
+        run: |
+          start=$SECONDS
+          if bash install.sh > out.log 2>&1; then
+            cat out.log
+            echo "::error::install.sh succeeded on a version that does not exist"
+            exit 1
+          fi
+          cat out.log
+          grep -q "not found" out.log
+          # Five retries with a two second delay would take at least ten seconds.
+          test $((SECONDS - start)) -lt 10
+
   install_fdb:
     name: Install FDB ${{ matrix.fdb_version }} on ${{ matrix.os }}
 
@@ -63,6 +112,10 @@ jobs:
             fdb_version: '7.4.6'
 
     runs-on: ${{ matrix.os }}
+
+    env:
+      # Every release of the matrix publishes checksums: fail if one is not verified.
+      FDB_REQUIRE_CHECKSUM: "true"
 
     steps:
       - name: Checkout repository
