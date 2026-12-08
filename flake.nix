@@ -1,5 +1,5 @@
 {
-  description = "python env";
+  description = "foundationdb-actions-install dev shell";
 
   inputs = {
     nixpkgs.url = "nixpkgs/nixos-unstable";
@@ -13,7 +13,7 @@
       in
       {
         devShells.default = pkgs.mkShell {
-          buildInputs = [ pkgs.nodejs ];
+          buildInputs = [ pkgs.shellcheck pkgs.actionlint ];
         };
       });
 }

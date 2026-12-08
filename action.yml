@@ -5,9 +5,15 @@ branding:
   color: blue
 inputs:
   version:
-    description: FoundationDB version to install
+    description: FoundationDB version to install (MAJOR.MINOR.PATCH)
     required: false
     default: "7.1.37"
 runs:
-  using: "node20"
-  main: "dist/index.js"
+  using: composite
+  steps:
+    - name: Install FoundationDB
+      shell: bash
+      env:
+        # Inputs reach the script through the environment, never interpolated into it.
+        FDB_VERSION: ${{ inputs.version }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
