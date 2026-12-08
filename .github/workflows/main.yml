@@ -1,3 +1,5 @@
+name: CI
+
 on:
   push:
     branches:
@@ -5,14 +7,45 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: shellcheck install.sh
+      - name: bash 3.2 compatible syntax (macOS)
+        run: docker run --rm -v "$PWD:/src:ro" bash:3.2 bash -n /src/install.sh
+
+  invalid-version:
+    name: Invalid version is rejected
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: fdb
+        uses: ./
+        continue-on-error: true
+        with:
+          version: "7.3.69; echo pwned"
+      - name: The install step failed
+        env:
+          OUTCOME: ${{ steps.fdb.outcome }}
+        run: test "$OUTCOME" = "failure"
+
   install_fdb:
     name: Install FDB ${{ matrix.fdb_version }} on ${{ matrix.os }}
 
     strategy:
+      fail-fast: false
       matrix:
         include:
           # macOS test variations (ARM64)
+          - os: macos-15
+            fdb_version: '7.4.6'
           - os: macos-15
             fdb_version: '7.3.66'
           # macOS test variations (Intel x86_64)
@@ -26,12 +59,14 @@ jobs:
             fdb_version: '7.1.59'
           - os: ubuntu-latest
             fdb_version: '7.3.66'
+          - os: ubuntu-24.04
+            fdb_version: '7.4.6'
 
     runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v1
+        uses: actions/checkout@v7
 
       - name: Install FoundationDB
         uses: ./
