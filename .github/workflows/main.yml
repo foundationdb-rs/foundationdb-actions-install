@@ -17,9 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
-        run: shellcheck install.sh
+        run: shellcheck install.sh configure.sh
       - name: bash 3.2 compatible syntax (macOS)
-        run: docker run --rm -v "$PWD:/src:ro" bash:3.2 bash -n /src/install.sh
+        run: |
+          docker run --rm -v "$PWD:/src:ro" bash:3.2 bash -n /src/install.sh
+          docker run --rm -v "$PWD:/src:ro" bash:3.2 bash -n /src/configure.sh
 
   invalid-version:
     name: Invalid version is rejected
@@ -101,6 +103,78 @@ jobs:
           fi
           cat out.log
           grep -q "only ships an Intel macOS package" out.log
+
+  configure:
+    name: Configure tenants on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    env:
+      FDB_REQUIRE_CHECKSUM: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install FoundationDB
+        uses: ./
+        with:
+          version: "7.4.6"
+          configure: tenant_mode=optional_experimental
+      # No sleep and no retry: the action returns once the database is
+      # available again after the configuration change.
+      - name: Tenants are enabled
+        run: |
+          fdbcli --exec "tenant create ci" --timeout 30
+          fdbcli --exec "tenant list" --timeout 30 | tee out.txt
+          grep -w ci out.txt
+
+  invalid-configure:
+    name: Chained fdbcli commands are rejected
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: configure.sh fails with "Invalid configure"
+        env:
+          FDB_CONFIGURE: "ssd; writemode on"
+        run: |
+          if bash configure.sh > out.log 2>&1; then
+            cat out.log
+            echo "::error::configure.sh accepted a chained command"
+            exit 1
+          fi
+          cat out.log
+          grep -q "Invalid configure" out.log
+
+  wait-timeout:
+    name: Unavailable database fails after wait-timeout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install FoundationDB
+        uses: ./
+        with:
+          version: "7.4.6"
+      - name: Stop the service
+        run: sudo service foundationdb stop
+      - name: The wait fails and prints the detailed status
+        env:
+          FDB_WAIT_TIMEOUT: "5"
+        run: |
+          start=$SECONDS
+          if bash configure.sh > out.log 2>&1; then
+            cat out.log
+            echo "::error::configure.sh succeeded while the database is stopped"
+            exit 1
+          fi
+          cat out.log
+          grep -q "FoundationDB was not available after 5s" out.log
+          grep -q "fdbcli status details" out.log
+          # One poll, the detailed status and some margin.
+          test $((SECONDS - start)) -lt 40
+      - name: A wait-timeout of 0 disables the wait
+        env:
+          FDB_WAIT_TIMEOUT: "0"
+        run: bash configure.sh
 
   container:
     name: Root container without sudo
@@ -186,9 +260,24 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install FoundationDB
+        id: fdb
         uses: ./
         with:
           version: ${{ matrix.fdb_version }}
+
+      - name: Check the outputs
+        env:
+          FDB_VERSION: ${{ matrix.fdb_version }}
+          OUTPUT_VERSION: ${{ steps.fdb.outputs.version }}
+          CLUSTER_FILE: ${{ steps.fdb.outputs.cluster-file }}
+        run: |
+          test "$OUTPUT_VERSION" = "$FDB_VERSION"
+          test -f "$CLUSTER_FILE"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            test "$CLUSTER_FILE" = /usr/local/etc/foundationdb/fdb.cluster
+          else
+            test "$CLUSTER_FILE" = /etc/foundationdb/fdb.cluster
+          fi
 
       - name: Check the installed version
         env:
@@ -203,8 +292,12 @@ jobs:
             ls -l /usr/lib/libfdb_c.so /usr/include/foundationdb/fdb_c.h
           fi
 
+      # Runs right after the action, with no sleep: the action waited for the
+      # database to be available.
       - name: Write then read
+        env:
+          CLUSTER_FILE: ${{ steps.fdb.outputs.cluster-file }}
         run: |
-          fdbcli --exec "status" --timeout 30
+          fdbcli -C "$CLUSTER_FILE" --exec "status" --timeout 30
           fdbcli --exec "writemode on; set hello world; get hello" --timeout 30 | tee out.txt
           grep -F "\`hello' is \`world'" out.txt

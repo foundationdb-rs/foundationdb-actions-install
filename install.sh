@@ -193,7 +193,21 @@ install_macos() {
 command -v curl >/dev/null 2>&1 || die "curl is required to download FoundationDB"
 
 case "$(uname -s)" in
-  Linux) install_linux ;;
-  Darwin) install_macos ;;
+  Linux)
+    install_linux
+    CLUSTER_FILE="/etc/foundationdb/fdb.cluster"
+    ;;
+  Darwin)
+    install_macos
+    CLUSTER_FILE="/usr/local/etc/foundationdb/fdb.cluster"
+    ;;
   *) die "Unsupported OS: $(uname -s). Supported runners are Linux (Debian/Ubuntu) and macOS." ;;
 esac
+
+# Outputs of the action.
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  {
+    echo "version=$FDB_VERSION"
+    echo "cluster-file=$CLUSTER_FILE"
+  } >>"$GITHUB_OUTPUT"
+fi

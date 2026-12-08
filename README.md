@@ -26,6 +26,34 @@ The action installs the packages FoundationDB publishes, so it supports what App
 
 **Optional** Base URL of the release downloads, `/<version>/<package>` is appended to it. Use it for a mirror or pre-release builds. Default `"https://github.com/apple/foundationdb/releases/download"`.
 
+### `configure`
+
+**Optional** Extra arguments passed to `fdbcli --exec "configure ..."` once the database is available, for example `tenant_mode=optional_experimental` or `ssd`. The packages already create the database (`configure new single memory`), so this only changes its configuration. Default: empty.
+
+### `wait-timeout`
+
+**Optional** Seconds to wait for the database to be available, before and after `configure`. On timeout the step prints `status details` and fails. `"0"` disables the wait. Default `"60"`.
+
+## Outputs
+
+| Output | |
+| --- | --- |
+| `version` | FoundationDB version that was installed |
+| `cluster-file` | Path of the cluster file of the local cluster: `/etc/foundationdb/fdb.cluster` on Linux, `/usr/local/etc/foundationdb/fdb.cluster` on macOS |
+
+## Example: tenants
+
+```yaml
+- id: fdb
+  uses: foundationdb-rs/foundationdb-actions-install@main
+  with:
+    version: "7.4.6"
+    configure: tenant_mode=optional_experimental
+- run: fdbcli -C "${{ steps.fdb.outputs.cluster-file }}" --exec "tenant create test"
+```
+
+The action returns once the database is available, so the next step can use it right away.
+
 ## Downloads
 
 Packages are downloaded with retries and verified against the `.sha256` file published next to them. A checksum mismatch fails the step; a release without a checksum file only logs a warning.
