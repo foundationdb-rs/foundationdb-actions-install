@@ -195,18 +195,87 @@ jobs:
             echo "::error::sudo should not be installed in this container"
             exit 1
           fi
+      # Client only: a container has no init system to run the server.
       - name: Install FoundationDB
         uses: ./
         with:
           version: "7.4.6"
-      - name: Client is installed
+          server: "false"
+      - name: Client is installed, server is not
         run: |
           fdbcli --version
           ls -l /usr/lib/libfdb_c.so /usr/include/foundationdb/fdb_c.h
-      - name: Write then read
+          if command -v fdbserver || [ -e /usr/sbin/fdbserver ]; then
+            echo "::error::fdbserver should not be installed"
+            exit 1
+          fi
+
+  client-only:
+    name: Client only on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    env:
+      FDB_REQUIRE_CHECKSUM: "true"
+    steps:
+      - uses: actions/checkout@v7
+      # configure would fail without a cluster: it has to be skipped on Linux.
+      - name: Install FoundationDB
+        id: fdb
+        uses: ./
+        with:
+          version: "7.4.6"
+          server: "false"
+          configure: tenant_mode=optional_experimental
+      - name: "Linux: client is installed, server is not"
+        if: runner.os == 'Linux'
         run: |
-          fdbcli --exec "writemode on; set hello world; get hello" --timeout 30 | tee out.txt
-          grep -F "\`hello' is \`world'" out.txt
+          fdbcli --version | grep -F "7.4.6"
+          ls -l /usr/lib/libfdb_c.so /usr/include/foundationdb/fdb_c.h
+          if command -v fdbserver || [ -e /usr/sbin/fdbserver ]; then
+            echo "::error::fdbserver should not be installed"
+            exit 1
+          fi
+          if dpkg -s foundationdb-server > /dev/null 2>&1; then
+            echo "::error::the foundationdb-server package should not be installed"
+            exit 1
+          fi
+      # The package bundles client and server: the input is ignored, the
+      # cluster runs and got configured.
+      - name: "macOS: the server is installed anyway"
+        if: runner.os == 'macOS'
+        run: |
+          ls -l /usr/local/lib/libfdb_c.dylib /usr/local/include/foundationdb/fdb_c.h
+          fdbcli --exec "tenant create ci" --timeout 30
+      - name: "macOS: install.sh warns that the input is ignored"
+        if: runner.os == 'macOS'
+        env:
+          FDB_VERSION: "7.4.6"
+          FDB_INSTALL_SERVER: "false"
+        run: |
+          bash install.sh 2>&1 | tee out.log
+          grep -F "::warning::server: false is ignored on macOS" out.log
+          grep -Fx "server=true" "$GITHUB_OUTPUT"
+
+  invalid-server:
+    name: Invalid server value is rejected
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: install.sh fails with "Invalid server"
+        env:
+          FDB_VERSION: "7.4.6"
+          FDB_INSTALL_SERVER: "no"
+        run: |
+          if bash install.sh > out.log 2>&1; then
+            cat out.log
+            echo "::error::install.sh accepted an invalid server value"
+            exit 1
+          fi
+          cat out.log
+          grep -q "Invalid server" out.log
 
   install_fdb:
     name: Install FDB ${{ matrix.fdb_version }} on ${{ matrix.os }}

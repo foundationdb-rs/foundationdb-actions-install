@@ -5,6 +5,9 @@
 #   FDB_VERSION           FoundationDB version, e.g. 7.3.69
 #   FDB_BASE_URL          where the release packages are downloaded from,
 #                         /<version>/<package> is appended to it (optional)
+#   FDB_INSTALL_SERVER    "false" installs only the client (library, headers,
+#                         tools) on Linux, without fdbserver and without a
+#                         local cluster (optional, default "true")
 #   FDB_REQUIRE_CHECKSUM  "true" turns a release without a .sha256 file into an
 #                         error instead of a warning (optional, used by CI)
 #
@@ -14,6 +17,7 @@ set -euo pipefail
 FDB_VERSION="${FDB_VERSION:?FDB_VERSION is required}"
 FDB_BASE_URL="${FDB_BASE_URL:-https://github.com/apple/foundationdb/releases/download}"
 FDB_BASE_URL="${FDB_BASE_URL%/}"
+FDB_INSTALL_SERVER="${FDB_INSTALL_SERVER:-true}"
 FDB_REQUIRE_CHECKSUM="${FDB_REQUIRE_CHECKSUM:-false}"
 
 die() {
@@ -24,6 +28,11 @@ die() {
 # The version ends up in URLs and file names: accept nothing but MAJOR.MINOR.PATCH.
 [[ "$FDB_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
   die "Invalid FoundationDB version '$FDB_VERSION': expected MAJOR.MINOR.PATCH, e.g. 7.3.69"
+
+case "$FDB_INSTALL_SERVER" in
+  true | false) ;;
+  *) die "Invalid server '$FDB_INSTALL_SERVER': expected true or false" ;;
+esac
 
 # Containers usually run as root and have no sudo.
 if [ "$(id -u)" -eq 0 ]; then
@@ -127,9 +136,11 @@ install_linux() {
 
   local clients="foundationdb-clients_${FDB_VERSION}-1_${arch}.deb"
   local server="foundationdb-server_${FDB_VERSION}-1_${arch}.deb"
+  local packages="$clients"
+  [ "$FDB_INSTALL_SERVER" != "true" ] || packages="$clients $server"
   local name status
 
-  for name in "$clients" "$server"; do
+  for name in $packages; do
     status="$(package_status "$name")"
     case "$status" in
       200) ;;
@@ -145,11 +156,17 @@ install_linux() {
     esac
   done
 
-  echo "Installing FoundationDB $FDB_VERSION (linux/$arch)"
-  fetch "$clients"
-  fetch "$server"
-  $SUDO dpkg -i "$WORKDIR/$clients"
-  $SUDO dpkg -i "$WORKDIR/$server"
+  if [ "$FDB_INSTALL_SERVER" = "true" ]; then
+    echo "Installing FoundationDB $FDB_VERSION (linux/$arch)"
+  else
+    echo "Installing the FoundationDB $FDB_VERSION client only (linux/$arch)"
+  fi
+  for name in $packages; do
+    fetch "$name"
+  done
+  for name in $packages; do
+    $SUDO dpkg -i "$WORKDIR/$name"
+  done
 }
 
 install_macos() {
@@ -162,6 +179,12 @@ install_macos() {
 
   # Recent releases publish one package per architecture, older ones a single
   # Intel-only package.
+  # The macOS package bundles the client and the server.
+  if [ "$FDB_INSTALL_SERVER" != "true" ]; then
+    echo "::warning::server: false is ignored on macOS, the package always installs the server"
+    FDB_INSTALL_SERVER="true"
+  fi
+
   local pkg="FoundationDB-${FDB_VERSION}_${arch}.pkg"
   local legacy="FoundationDB-${FDB_VERSION}.pkg"
   local status
@@ -204,10 +227,12 @@ case "$(uname -s)" in
   *) die "Unsupported OS: $(uname -s). Supported runners are Linux (Debian/Ubuntu) and macOS." ;;
 esac
 
-# Outputs of the action.
+# Outputs of the step: version and cluster-file are outputs of the action,
+# server tells the next step whether there is a local cluster to wait for.
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   {
     echo "version=$FDB_VERSION"
     echo "cluster-file=$CLUSTER_FILE"
+    echo "server=$FDB_INSTALL_SERVER"
   } >>"$GITHUB_OUTPUT"
 fi
