@@ -25,9 +25,12 @@ die() {
 [[ "$FDB_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
   die "Invalid FoundationDB version '$FDB_VERSION': expected MAJOR.MINOR.PATCH, e.g. 7.3.69"
 
+# Containers usually run as root and have no sudo.
 if [ "$(id -u)" -eq 0 ]; then
   SUDO=""
 else
+  command -v sudo >/dev/null 2>&1 ||
+    die "Installing FoundationDB needs root: run as root or install sudo"
   SUDO="sudo"
 fi
 
@@ -91,34 +94,58 @@ verify_checksum() {
 }
 
 # fetch NAME: download $FDB_BASE_URL/$FDB_VERSION/NAME into $WORKDIR and verify
-# its checksum.
+# its checksum. Callers probe NAME with http_status first, so that a missing
+# package fails right away with an explicit error instead of after five
+# retries on a 404.
 fetch() {
   local name="$1"
   local url="$FDB_BASE_URL/$FDB_VERSION/$name"
-  local status
-
-  # Probe first: a missing package fails right away with an explicit error
-  # instead of after five retries on a 404.
-  status="$(http_status "$url")"
-  case "$status" in
-    200) ;;
-    404) die "FoundationDB $FDB_VERSION: package $name not found ($url). Check that this version exists and publishes this package." ;;
-    # Anything else may be transient: let the download retry it.
-    *) echo "Unexpected HTTP status $status for $url, trying to download anyway" ;;
-  esac
 
   echo "Downloading $url"
   download "$url" "$WORKDIR/$name"
   verify_checksum "$name"
 }
 
+# package_status NAME: print the HTTP status of package NAME of the release.
+package_status() {
+  http_status "$FDB_BASE_URL/$FDB_VERSION/$1"
+}
+
+# Which packages a release ships is never derived from the version number: the
+# asset names are probed, so that future releases keep working.
+
 install_linux() {
   command -v dpkg >/dev/null 2>&1 ||
     die "Only Debian-based Linux distributions are supported (dpkg not found)"
 
-  local clients="foundationdb-clients_${FDB_VERSION}-1_amd64.deb"
-  local server="foundationdb-server_${FDB_VERSION}-1_amd64.deb"
+  local arch
+  case "$(uname -m)" in
+    x86_64 | amd64) arch="amd64" ;;
+    aarch64 | arm64) arch="aarch64" ;;
+    *) die "Unsupported Linux architecture: $(uname -m). FoundationDB publishes packages for x86_64 and aarch64." ;;
+  esac
 
+  local clients="foundationdb-clients_${FDB_VERSION}-1_${arch}.deb"
+  local server="foundationdb-server_${FDB_VERSION}-1_${arch}.deb"
+  local name status
+
+  for name in "$clients" "$server"; do
+    status="$(package_status "$name")"
+    case "$status" in
+      200) ;;
+      404)
+        if [ "$arch" = "aarch64" ] &&
+          [ "$(package_status "foundationdb-clients_${FDB_VERSION}-1_amd64.deb")" = "200" ]; then
+          die "FoundationDB $FDB_VERSION only ships x86_64 Linux packages ($name not found in $FDB_BASE_URL/$FDB_VERSION). Use an x86_64 runner or a release that publishes aarch64 packages (7.3+)."
+        fi
+        die "FoundationDB $FDB_VERSION: package $name not found ($FDB_BASE_URL/$FDB_VERSION/$name). Check that this version exists and publishes this package."
+        ;;
+      # Anything else may be transient: let the download retry it.
+      *) echo "Unexpected HTTP status $status for $name, trying to download anyway" ;;
+    esac
+  done
+
+  echo "Installing FoundationDB $FDB_VERSION (linux/$arch)"
   fetch "$clients"
   fetch "$server"
   $SUDO dpkg -i "$WORKDIR/$clients"
@@ -129,16 +156,42 @@ install_macos() {
   local arch
   case "$(uname -m)" in
     arm64) arch="arm64" ;;
-    *) arch="x86_64" ;;
+    x86_64) arch="x86_64" ;;
+    *) die "Unsupported macOS architecture: $(uname -m)" ;;
   esac
 
+  # Recent releases publish one package per architecture, older ones a single
+  # Intel-only package.
   local pkg="FoundationDB-${FDB_VERSION}_${arch}.pkg"
+  local legacy="FoundationDB-${FDB_VERSION}.pkg"
+  local status
 
+  status="$(package_status "$pkg")"
+  case "$status" in
+    200) ;;
+    404)
+      status="$(package_status "$legacy")"
+      case "$status" in
+        200)
+          [ "$arch" = "x86_64" ] ||
+            die "FoundationDB $FDB_VERSION only ships an Intel macOS package ($pkg not found, only $legacy). Use an Intel runner (e.g. macos-15-intel) or FoundationDB 7.1+."
+          pkg="$legacy"
+          ;;
+        404) die "FoundationDB $FDB_VERSION: no macOS package found ($pkg and $legacy not found in $FDB_BASE_URL/$FDB_VERSION). Check that this version exists and publishes a macOS package." ;;
+        *) die "Could not check $FDB_BASE_URL/$FDB_VERSION/$legacy (HTTP status $status)" ;;
+      esac
+      ;;
+    # Anything else may be transient: let the download retry it.
+    *) echo "Unexpected HTTP status $status for $pkg, trying to download anyway" ;;
+  esac
+
+  echo "Installing FoundationDB $FDB_VERSION (macos/$arch)"
   fetch "$pkg"
   $SUDO installer -pkg "$WORKDIR/$pkg" -target /
 }
 
-echo "Installing FoundationDB $FDB_VERSION ($(uname -s))"
+command -v curl >/dev/null 2>&1 || die "curl is required to download FoundationDB"
+
 case "$(uname -s)" in
   Linux) install_linux ;;
   Darwin) install_macos ;;
