@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a branch or pull request cancels the runs it makes obsolete.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     name: Lint
@@ -37,6 +42,26 @@ jobs:
         env:
           OUTCOME: ${{ steps.fdb.outcome }}
         run: test "$OUTCOME" = "failure"
+
+  default-version:
+    name: Default version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install FoundationDB
+        id: fdb
+        uses: ./
+      - name: The default of action.yml is installed and running
+        env:
+          OUTPUT_VERSION: ${{ steps.fdb.outputs.version }}
+        run: |
+          default="$(awk '/^  version:/ {found = 1} found && /default:/ {gsub(/"/, "", $2); print $2; exit}' action.yml)"
+          echo "Default version: $default"
+          [[ "$default" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$OUTPUT_VERSION" = "$default"
+          fdbcli --version | grep -F "$default"
+          fdbcli --exec "writemode on; set hello world; get hello" --timeout 30 | tee out.txt
+          grep -F "\`hello' is \`world'" out.txt
 
   checksum-mismatch:
     name: Corrupted download is rejected
@@ -283,32 +308,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux amd64 packages exist for every release.
-        os: [ubuntu-latest]
-        fdb_version: ['6.3.25', '7.1.59', '7.3.66']
+        # The maintained releases, wherever every one of them ships a package.
+        os: [ubuntu-24.04, ubuntu-22.04, macos-15, macos-15-intel]
+        fdb_version: ['7.1.61', '7.3.69', '7.4.6']
         include:
-          - os: ubuntu-24.04
-            fdb_version: '7.4.6'
-
           # Linux arm64 packages exist from 7.3 onwards.
           - os: ubuntu-24.04-arm
             fdb_version: '7.3.69'
           - os: ubuntu-24.04-arm
             fdb_version: '7.4.6'
 
-          # macOS: one package per architecture from 7.1 onwards.
-          - os: macos-15
-            fdb_version: '7.1.61'
-          - os: macos-15
-            fdb_version: '7.3.69'
-          - os: macos-15
-            fdb_version: '7.4.6'
-          - os: macos-15-intel
-            fdb_version: '7.1.61'
-          - os: macos-15-intel
-            fdb_version: '7.3.69'
-          - os: macos-15-intel
-            fdb_version: '7.4.6'
+          # Older releases: Linux amd64 packages exist for every one of them.
+          - os: ubuntu-24.04
+            fdb_version: '7.0.0'
+          - os: ubuntu-24.04
+            fdb_version: '6.3.25'
+          - os: ubuntu-24.04
+            fdb_version: '6.2.30'
+          - os: ubuntu-24.04
+            fdb_version: '6.1.13'
 
           # macOS before 7.1: a single Intel-only package. Not 6.3.25: the
           # checksum Apple publishes for FoundationDB-6.3.25.pkg does not match
