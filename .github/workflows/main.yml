@@ -85,37 +85,101 @@ jobs:
           # Five retries with a two second delay would take at least ten seconds.
           test $((SECONDS - start)) -lt 10
 
+  unsupported-platform:
+    name: Release without an Apple silicon package fails cleanly
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: install.sh fails with "only ships an Intel macOS package"
+        env:
+          FDB_VERSION: "6.3.25"
+        run: |
+          if bash install.sh > out.log 2>&1; then
+            cat out.log
+            echo "::error::install.sh succeeded on a platform without a package"
+            exit 1
+          fi
+          cat out.log
+          grep -q "only ships an Intel macOS package" out.log
+
+  container:
+    name: Root container without sudo
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    env:
+      FDB_REQUIRE_CHECKSUM: "true"
+    steps:
+      - name: Install the tools the action needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates adduser
+      - uses: actions/checkout@v7
+      - name: Runs as root, without sudo
+        run: |
+          test "$(id -u)" -eq 0
+          if command -v sudo; then
+            echo "::error::sudo should not be installed in this container"
+            exit 1
+          fi
+      - name: Install FoundationDB
+        uses: ./
+        with:
+          version: "7.4.6"
+      - name: Client is installed
+        run: |
+          fdbcli --version
+          ls -l /usr/lib/libfdb_c.so /usr/include/foundationdb/fdb_c.h
+      - name: Write then read
+        run: |
+          fdbcli --exec "writemode on; set hello world; get hello" --timeout 30 | tee out.txt
+          grep -F "\`hello' is \`world'" out.txt
+
   install_fdb:
     name: Install FDB ${{ matrix.fdb_version }} on ${{ matrix.os }}
 
     strategy:
       fail-fast: false
       matrix:
+        # Linux amd64 packages exist for every release.
+        os: [ubuntu-latest]
+        fdb_version: ['6.3.25', '7.1.59', '7.3.66']
         include:
-          # macOS test variations (ARM64)
-          - os: macos-15
-            fdb_version: '7.4.6'
-          - os: macos-15
-            fdb_version: '7.3.66'
-          # macOS test variations (Intel x86_64)
-          - os: macos-15-intel
-            fdb_version: '7.3.66'
-
-          # Linux test variations
-          - os: ubuntu-latest
-            fdb_version: '6.3.25'
-          - os: ubuntu-latest
-            fdb_version: '7.1.59'
-          - os: ubuntu-latest
-            fdb_version: '7.3.66'
           - os: ubuntu-24.04
             fdb_version: '7.4.6'
+
+          # Linux arm64 packages exist from 7.3 onwards.
+          - os: ubuntu-24.04-arm
+            fdb_version: '7.3.69'
+          - os: ubuntu-24.04-arm
+            fdb_version: '7.4.6'
+
+          # macOS: one package per architecture from 7.1 onwards.
+          - os: macos-15
+            fdb_version: '7.1.61'
+          - os: macos-15
+            fdb_version: '7.3.69'
+          - os: macos-15
+            fdb_version: '7.4.6'
+          - os: macos-15-intel
+            fdb_version: '7.1.61'
+          - os: macos-15-intel
+            fdb_version: '7.3.69'
+          - os: macos-15-intel
+            fdb_version: '7.4.6'
+
+          # macOS before 7.1: a single Intel-only package. Not 6.3.25: the
+          # checksum Apple publishes for FoundationDB-6.3.25.pkg does not match
+          # the package, and 6.3.24 publishes none.
+          - os: macos-15-intel
+            fdb_version: '6.3.24'
+            require_checksum: 'false'
 
     runs-on: ${{ matrix.os }}
 
     env:
-      # Every release of the matrix publishes checksums: fail if one is not verified.
-      FDB_REQUIRE_CHECKSUM: "true"
+      # Every release of the matrix publishes checksums unless stated otherwise:
+      # fail if one is not verified.
+      FDB_REQUIRE_CHECKSUM: ${{ matrix.require_checksum || 'true' }}
 
     steps:
       - name: Checkout repository
@@ -126,33 +190,21 @@ jobs:
         with:
           version: ${{ matrix.fdb_version }}
 
-      - name: foundationdb status
-        run: fdbcli --exec status
+      - name: Check the installed version
+        env:
+          FDB_VERSION: ${{ matrix.fdb_version }}
+        run: fdbcli --version | grep -F "$FDB_VERSION"
 
-      - name: Debug - Check FDB installation
+      - name: Check client library and headers
         run: |
-          echo "=== Checking FDB library locations ==="
-          ls -la /usr/local/lib/libfdb* 2>/dev/null || echo "Not in /usr/local/lib"
-          ls -la /usr/lib/libfdb* 2>/dev/null || echo "Not in /usr/lib"
-
-          echo "=== Checking pkg-config ==="
-          pkg-config --libs foundationclient 2>/dev/null || echo "pkg-config not available for foundationclient"
-
-          echo "=== macOS specific checks ==="
-          if [[ "$OSTYPE" == "darwin"* ]]; then
-            echo "--- Frameworks ---"
-            ls -la /Library/Frameworks/ | grep -i fdb || echo "No FDB frameworks"
-            echo "--- Headers ---"
-            ls -la /usr/local/include/foundationdb/ 2>/dev/null || echo "No headers in /usr/local/include/foundationdb"
-            echo "--- dylib search paths ---"
-            echo "DYLD_LIBRARY_PATH: $DYLD_LIBRARY_PATH"
-            echo "LIBRARY_PATH: $LIBRARY_PATH"
-            echo "--- Find all libfdb files ---"
-            find /usr/local /Library -name "*fdb*" -type f 2>/dev/null || echo "No fdb files found"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            ls -l /usr/local/lib/libfdb_c.dylib /usr/local/include/foundationdb/fdb_c.h
+          else
+            ls -l /usr/lib/libfdb_c.so /usr/include/foundationdb/fdb_c.h
           fi
 
-          echo "=== Linux specific checks ==="
-          if [[ "$OSTYPE" == "linux"* ]]; then
-            ldconfig -p | grep fdb || echo "No fdb in ldconfig"
-            dpkg -L foundationdb-clients 2>/dev/null | head -20 || echo "Package not found"
-          fi
+      - name: Write then read
+        run: |
+          fdbcli --exec "status" --timeout 30
+          fdbcli --exec "writemode on; set hello world; get hello" --timeout 30 | tee out.txt
+          grep -F "\`hello' is \`world'" out.txt
