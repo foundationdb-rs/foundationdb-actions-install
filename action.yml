@@ -8,6 +8,13 @@ inputs:
     description: FoundationDB version to install (MAJOR.MINOR.PATCH)
     required: false
     default: "7.1.37"
+  server:
+    description: >-
+      Install fdbserver and start a local cluster. "false" only installs the client
+      (library, headers, fdbcli) and skips the wait and `configure`.
+      Linux only: ignored with a warning on macOS, where the package bundles both.
+    required: false
+    default: "true"
   base-url:
     description: Base URL of the release downloads, /<version>/<package> is appended to it
     required: false
@@ -27,7 +34,7 @@ outputs:
     description: FoundationDB version that was installed
     value: ${{ steps.install.outputs.version }}
   cluster-file:
-    description: Path of the cluster file of the local cluster
+    description: Path of the cluster file of the local cluster (the file is not created with "server" set to "false")
     value: ${{ steps.install.outputs.cluster-file }}
 runs:
   using: composite
@@ -39,6 +46,7 @@ runs:
         # Inputs reach the script through the environment, never interpolated into it.
         FDB_VERSION: ${{ inputs.version }}
         FDB_BASE_URL: ${{ inputs.base-url }}
+        FDB_INSTALL_SERVER: ${{ inputs.server }}
       run: bash "$GITHUB_ACTION_PATH/install.sh"
     - name: Wait for the database and configure it
       shell: bash
@@ -46,4 +54,6 @@ runs:
         FDB_CONFIGURE: ${{ inputs.configure }}
         FDB_WAIT_TIMEOUT: ${{ inputs.wait-timeout }}
         FDB_CLUSTER_FILE: ${{ steps.install.outputs.cluster-file }}
+        # "false" when only the client was installed: the script then does nothing.
+        FDB_SERVER: ${{ steps.install.outputs.server }}
       run: bash "$GITHUB_ACTION_PATH/configure.sh"

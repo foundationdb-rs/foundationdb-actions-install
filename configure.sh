@@ -7,6 +7,9 @@
 #                     e.g. "tenant_mode=optional_experimental" (optional)
 #   FDB_WAIT_TIMEOUT  seconds to wait for the database to be available,
 #                     0 disables the wait (optional, default 60)
+#   FDB_SERVER        "false" when only the client was installed: there is no
+#                     local cluster, so nothing is waited for nor configured
+#                     (optional, default "true")
 #   FDB_CLUSTER_FILE  cluster file of the local cluster (optional, defaults to
 #                     the one the packages install)
 #
@@ -16,6 +19,7 @@ set -euo pipefail
 FDB_CONFIGURE="${FDB_CONFIGURE:-}"
 FDB_WAIT_TIMEOUT="${FDB_WAIT_TIMEOUT:-60}"
 FDB_CLUSTER_FILE="${FDB_CLUSTER_FILE:-}"
+FDB_SERVER="${FDB_SERVER:-true}"
 
 die() {
   echo "::error::$*" >&2
@@ -30,6 +34,13 @@ die() {
 case "$FDB_CONFIGURE" in
   *";"* | *$'\n'*) die "Invalid configure '$FDB_CONFIGURE': expected the arguments of a single fdbcli configure command, e.g. tenant_mode=optional_experimental" ;;
 esac
+
+if [ "$FDB_SERVER" = "false" ]; then
+  [ -z "$FDB_CONFIGURE" ] ||
+    echo "::warning::configure is ignored when server is false, there is no local cluster to configure"
+  echo "Only the client is installed: no local cluster to wait for"
+  exit 0
+fi
 
 if [ -z "$FDB_CLUSTER_FILE" ]; then
   case "$(uname -s)" in

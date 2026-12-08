@@ -22,6 +22,10 @@ The action installs the packages FoundationDB publishes, so it supports what App
 
 **Optional** Foundationdb version to install. Default `"7.1.37"`.
 
+### `server`
+
+**Optional** Install `fdbserver` and start a local cluster. Set it to `"false"` to install only the client: `libfdb_c`, the headers and the tools such as `fdbcli`. Nothing is started, so the wait and `configure` are skipped. This is enough for jobs that only compile against FoundationDB (clippy, rustdoc, ...). Linux only: the macOS package bundles the client and the server, so the input is ignored there with a warning. Default `"true"`.
+
 ### `base-url`
 
 **Optional** Base URL of the release downloads, `/<version>/<package>` is appended to it. Use it for a mirror or pre-release builds. Default `"https://github.com/apple/foundationdb/releases/download"`.
@@ -39,7 +43,7 @@ The action installs the packages FoundationDB publishes, so it supports what App
 | Output | |
 | --- | --- |
 | `version` | FoundationDB version that was installed |
-| `cluster-file` | Path of the cluster file of the local cluster: `/etc/foundationdb/fdb.cluster` on Linux, `/usr/local/etc/foundationdb/fdb.cluster` on macOS |
+| `cluster-file` | Path of the cluster file of the local cluster: `/etc/foundationdb/fdb.cluster` on Linux, `/usr/local/etc/foundationdb/fdb.cluster` on macOS. The file does not exist with `server: "false"` on Linux |
 
 ## Example: tenants
 
@@ -53,6 +57,16 @@ The action installs the packages FoundationDB publishes, so it supports what App
 ```
 
 The action returns once the database is available, so the next step can use it right away.
+
+## Example: client only
+
+```yaml
+- uses: foundationdb-rs/foundationdb-actions-install@main
+  with:
+    version: "7.4.6"
+    server: "false"
+- run: cargo clippy
+```
 
 ## Downloads
 
